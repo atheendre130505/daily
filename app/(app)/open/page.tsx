@@ -1,5 +1,11 @@
 "use client";
 
-// The private link's page: the Habits table itself, at an address that keeps the key (…/open/#k=KEY),
-// so a bookmark or home-screen shortcut made here always opens straight to your habits.
-export { default } from "../habits/page";
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+
+/** Old private links land here; Daily opens without one now. */
+export default function OpenRedirect() {
+  const router = useRouter();
+  useEffect(() => router.replace("/habits"), [router]);
+  return null;
+}

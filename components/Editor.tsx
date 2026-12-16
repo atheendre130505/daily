@@ -14,8 +14,9 @@ import { schema, type AppEditor } from "./editorSchema";
 /** Pasted / dropped files go to your Supabase Storage. */
 async function uploadFile(file: File): Promise<string> {
   const sb = supabaseBrowser();
-  const { data: u } = await sb.auth.getUser();
-  const path = `${u.user!.id}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g, "_")}`;
+  const { data: owner, error: oe } = await sb.rpc("app_owner");
+  if (oe) throw oe;
+  const path = `${owner}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g, "_")}`;
   const { error } = await sb.storage.from("images").upload(path, file);
   if (error) throw error;
   return sb.storage.from("images").getPublicUrl(path).data.publicUrl;
