@@ -71,6 +71,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const history = useRef<HistoryEntry[]>([]);
   const nextId = useRef(1);
+  const writes = useRef(0); // how many changes were made here, so a refresh never overwrites a newer one
+  const saving = useRef(new Set<Promise<void>>());
   const [lastChange, setLastChange] = useState<HistoryEntry | null>(null);
   const [day, setDayState] = useState<string>(todayKey());
   const [clock, setClock] = useState(calendarTodayKey());
@@ -105,32 +107,60 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       applyDay(d);
       return d;
     };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") syncDay();
+    const show = (s: Awaited<ReturnType<Repo["load"]>>) => {
+      setItems(s.items);
+      setPages(s.pages);
+      setDone(new Map(s.completions.map((c) => [ckey(c.item_id, c.date), c])));
     };
-    document.addEventListener("visibilitychange", onVisible);
+    // Phones pause pages in the background and miss live updates, so fetch everything again on return.
+    let loaded = false;
+    let refreshing = false;
+    const refresh = async () => {
+      if (!loaded || refreshing || document.visibilityState !== "visible") return;
+      refreshing = true;
+      try {
+        for (let i = 0; i < 5; i++) {
+          await Promise.allSettled([...saving.current]);
+          const before = writes.current;
+          const [s] = await Promise.all([repo.load(), syncDay()]);
+          if (writes.current !== before) continue; // you changed something meanwhile: that copy is out of date
+          show(s);
+          break;
+        }
+      } catch {
+        // offline: the next return or reconnect tries again
+      } finally {
+        refreshing = false;
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
     const tick = setInterval(() => setClock(calendarTodayKey()), 60_000);
     Promise.all([repo.load(), syncDay()])
       .then(async ([s, d]) => {
         // save it so phone and PC agree on the day (errors ignored if the database isn't updated yet)
         repo.saveDay(d).catch(() => {});
         offDay = repo.onDayChange((nd) => nd && applyDay(nd));
-        setItems(s.items);
-        setPages(s.pages);
-        setDone(new Map(s.completions.map((c) => [ckey(c.item_id, c.date), c])));
+        show(s);
         setReady(true);
-        off = repo.subscribe(apply);
+        loaded = true;
+        off = repo.subscribe(apply, refresh);
       })
       .catch((e) => setError(String(e?.message ?? e)));
     return () => {
       off();
       offDay();
       clearInterval(tick);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
     };
   }, [apply, applyDay]);
 
-  const run = useCallback((p: Promise<void>) => p.catch((e) => setError(String(e?.message ?? e))), []);
+  const run = useCallback((p: Promise<void>) => {
+    writes.current++;
+    const t = p.catch((e) => setError(String(e?.message ?? e))).finally(() => saving.current.delete(t));
+    saving.current.add(t);
+  }, []);
 
   /** Apply a change locally and persist it (no history). */
   const write = useCallback(

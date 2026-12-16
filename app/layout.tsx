@@ -8,7 +8,6 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 export const metadata: Metadata = {
   title: "Daily",
   description: "Habits, levels and notes",
-  manifest: `${BASE}/manifest.webmanifest`,
   appleWebApp: { capable: true, title: "Daily", statusBarStyle: "black-translucent" },
   icons: { icon: `${BASE}/icon.svg`, apple: `${BASE}/icon-192.png` },
 };

@@ -8,7 +8,8 @@ export interface Repo {
   saveItem(item: Item): Promise<void>;
   saveCompletion(c: Completion): Promise<void>;
   savePage(page: Page): Promise<void>;
-  subscribe(onChange: (e: ChangeEvent) => void): () => void;
+  /** `onReconnect` runs when the live connection comes back after a drop (updates may have been missed). */
+  subscribe(onChange: (e: ChangeEvent) => void, onReconnect: () => void): () => void;
   /** The day you're on (null if never set, or the database isn't updated yet). */
   loadDay(): Promise<string | null>;
   saveDay(day: string): Promise<void>;
@@ -47,7 +48,7 @@ function supabaseRepo(): Repo {
       const { error } = await sb.from("pages").upsert(row);
       if (error) throw error;
     },
-    subscribe(onChange) {
+    subscribe(onChange, onReconnect) {
       const ch = sb.channel("db");
       for (const table of tables) {
         ch.on("postgres_changes", { event: "*", schema: "public", table }, (payload) => {
@@ -55,7 +56,12 @@ function supabaseRepo(): Repo {
           onChange({ table, row } as ChangeEvent);
         });
       }
-      ch.subscribe();
+      let connectedBefore = false;
+      ch.subscribe((status) => {
+        if (status !== "SUBSCRIBED") return;
+        if (connectedBefore) onReconnect();
+        connectedBefore = true;
+      });
       return () => {
         sb.removeChannel(ch);
       };

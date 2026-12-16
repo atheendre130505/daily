@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -9,11 +9,33 @@ import { newPage, type Page } from "@/lib/types";
 
 const Editor = dynamic(() => import("@/components/Editor"), { ssr: false, loading: () => <div className="text-muted">Loading editor…</div> });
 
+/** JSON with sorted keys: the database returns the same content with its keys in another order. */
+const stable = (v: unknown): string =>
+  JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+
+/**
+ * Changes when the open note was edited on another device, so the editor reloads it.
+ * Waits while you're typing here; your own saves coming back don't count.
+ */
+function useRemoteVersion(content: unknown) {
+  const [version, setVersion] = useState(0);
+  const known = useRef<string | null>(null);
+  const typedAt = useRef(0);
+  useEffect(() => {
+    const now = stable(content);
+    if (known.current === null) known.current = now;
+    if (now === known.current || Date.now() - typedAt.current < 5000) return;
+    known.current = now;
+    setVersion((v) => v + 1);
+  }, [content]);
+  return { version, typed: () => void (typedAt.current = Date.now()), saved: (c: unknown) => void (known.current = stable(c)) };
+}
+
 /** /notes shows the page list; /notes?id=… opens a page (a static site can't have one URL per page). */
 function NotesView() {
   const id = useSearchParams().get("id");
   if (!id) return <div className="p-10 text-muted">Pick a page on the left, or create a new one.</div>;
-  return <NotePage id={id} />;
+  return <NotePage key={id} id={id} />;
 }
 
 /** Older links were /notes/<id>; both forms open the page in place. */
@@ -25,6 +47,7 @@ function NotePage({ id }: { id: string }) {
   const router = useRouter();
   const { pages, savePage, deletePage } = useStore();
   const page = pages.find((p) => p.id === id);
+  const remote = useRemoteVersion(page?.content);
   if (!page) return <div className="p-10 text-muted">Page not found.</div>;
 
   const trail: Page[] = [];
@@ -94,6 +117,8 @@ function NotePage({ id }: { id: string }) {
 
       {/* Links to other notes open in place (like Notion); other links keep the editor's behaviour. */}
       <div
+        onKeyDownCapture={remote.typed}
+        onInputCapture={remote.typed}
         onClickCapture={(e) => {
           const href = (e.target as HTMLElement).closest("a")?.getAttribute("href") ?? "";
           const target = noteIdFromHref(href);
@@ -105,9 +130,12 @@ function NotePage({ id }: { id: string }) {
         }}
       >
         <Editor
-          key={page.id}
+          key={`${page.id}-${remote.version}`}
           page={page}
-          onChange={(content, plain) => savePage({ ...latest(), content, plain_text: plain }, { record: false })}
+          onChange={(content, plain) => {
+            remote.saved(content);
+            savePage({ ...latest(), content, plain_text: plain }, { record: false });
+          }}
           createSubpage={() => {
             const sub = newPage({ parent_id: page.id });
             savePage(sub);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { StoreProvider, useStore } from "@/lib/store";
-import { migrateCookieSession, sendEmailCode, signInWithPassword, supabaseBrowser, supabaseConfigured, verifyEmailCode } from "@/lib/supabase/client";
+import { DeadLinkError, linkKey, migrateCookieSession, openWithLink, sendEmailCode, signInWithPassword, supabaseBrowser, supabaseConfigured, verifyEmailCode } from "@/lib/supabase/client";
 import { PanelButton, UIProvider, useUI } from "@/lib/ui";
 import { UndoButton, UndoToast } from "./UndoBar";
 import { Icon } from "./Icon";
@@ -14,15 +14,35 @@ const NAV = [
   { href: "/notes", label: "Notes", icon: "notes" },
 ];
 
+/** A private link (/open) shows the Habits page. */
+const isActive = (path: string, href: string) => path.startsWith(href) || (href === "/habits" && path.startsWith("/open"));
+
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const [auth, setAuth] = useState<"loading" | "in" | "out">("loading");
+  const [auth, setAuth] = useState<"loading" | "in" | "out" | "retry">("loading");
 
   useEffect(() => {
     if (!supabaseConfigured) return;
     const sb = supabaseBrowser();
-    // carry over an older cookie sign-in first, so this device stays signed in
-    migrateCookieSession().then(() => sb.auth.getSession()).then(({ data }) => setAuth(data.session ? "in" : "out"));
-    const { data } = sb.auth.onAuthStateChange((_e, s) => setAuth(s ? "in" : "out"));
+    // ask the browser not to clear Daily's saved sign-in when the device runs low on space
+    navigator.storage?.persist?.().catch(() => {});
+    (async () => {
+      // carry over an older cookie sign-in first, so this device stays signed in
+      await migrateCookieSession();
+      const { data } = await sb.auth.getSession();
+      if (data.session) return setAuth("in");
+      // opened from a private link: no sign-in needed, even if the browser wiped everything
+      const key = linkKey();
+      if (!key) return setAuth("out");
+      try {
+        await openWithLink(key);
+        setAuth("in");
+      } catch (e) {
+        setAuth(e instanceof DeadLinkError ? "out" : "retry");
+      }
+    })().catch(() => setAuth("retry"));
+    const { data } = sb.auth.onAuthStateChange((e, s) => {
+      if (e !== "INITIAL_SESSION") setAuth(s ? "in" : "out");
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
@@ -37,6 +57,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (!supabaseConfigured) return <div className="p-8 text-muted">Daily isn&apos;t connected to its database (missing Supabase settings).</div>;
   if (auth === "loading") return <div className="p-8 text-muted">Loading…</div>;
   if (auth === "out") return <SignIn />;
+  if (auth === "retry")
+    return (
+      <div className="p-8 space-y-3">
+        <p className="text-muted">Couldn&apos;t connect. Check your internet.</p>
+        <button className="btn btn-primary" onClick={() => window.location.reload()}>Try again</button>
+      </div>
+    );
 
   return (
     <StoreProvider>
@@ -110,7 +137,7 @@ function SignIn() {
               maxLength={8}
               placeholder="code"
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/D/g, ""))}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
               autoFocus
             />
             <button className="btn btn-primary w-full justify-center" disabled={busy || code.length < 6}>
@@ -148,7 +175,7 @@ function Frame({ children }: { children: React.ReactNode }) {
             key={n.href}
             href={n.href}
             className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
-              path.startsWith(n.href) ? "bg-panel-2 text-text" : "text-muted hover:bg-panel-2"
+              isActive(path, n.href) ? "bg-panel-2 text-text" : "text-muted hover:bg-panel-2"
             }`}
           >
             <span className="w-5 grid place-items-center"><Icon name={n.icon} /></span>
@@ -171,7 +198,7 @@ function Frame({ children }: { children: React.ReactNode }) {
 
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 grid grid-cols-2 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">
         {NAV.map((n) => (
-          <Link key={n.href} href={n.href} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${path.startsWith(n.href) ? "text-text" : "text-muted"}`}>
+          <Link key={n.href} href={n.href} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${isActive(path, n.href) ? "text-text" : "text-muted"}`}>
             <Icon name={n.icon} size={20} />
             {n.label}
           </Link>
