@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { StoreProvider, useStore } from "@/lib/store";
-import { DeadLinkError, linkKey, migrateCookieSession, openWithLink, sendEmailCode, signInWithPassword, supabaseBrowser, supabaseConfigured, verifyEmailCode } from "@/lib/supabase/client";
+import { DeadLinkError, linkKey, migrateCookieSession, openWithLink, signInWithPassword, supabaseBrowser, supabaseConfigured } from "@/lib/supabase/client";
 import { PanelButton, UIProvider, useUI } from "@/lib/ui";
 import { UndoButton, UndoToast } from "./UndoBar";
 import { Icon } from "./Icon";
@@ -56,7 +56,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!supabaseConfigured) return <div className="p-8 text-muted">Daily isn&apos;t connected to its database (missing Supabase settings).</div>;
   if (auth === "loading") return <div className="p-8 text-muted">Loading…</div>;
-  if (auth === "out") return <SignIn />;
+  if (auth === "out") return <NeedsLink />;
   if (auth === "retry")
     return (
       <div className="p-8 space-y-3">
@@ -74,22 +74,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function SignIn() {
+/** There's no sign-in: Daily opens from a private link. Email + password is only a way back in if the link is lost. */
+function NeedsLink() {
   const [email, setEmail] = useState("");
   const [password, setPw] = useState("");
-  const [code, setCode] = useState("");
-  const [mode, setMode] = useState<"password" | "code" | "codeSent">("password");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const run = async (fn: () => Promise<void>, ok?: string) => {
+  const recover = async (e: React.FormEvent) => {
+    e.preventDefault();
     setBusy(true);
     setMsg(null);
     try {
-      await fn();
-      if (ok) setMsg(ok);
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
+      await signInWithPassword(email, password);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -97,58 +96,18 @@ function SignIn() {
 
   return (
     <div className="min-h-dvh grid place-items-center p-6">
-      <div className="max-w-sm w-full space-y-4">
-        <h1 className="text-3xl font-bold text-center">Daily</h1>
-        <input className="input" type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-
-        {mode === "password" && (
-          <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), run(() => signInWithPassword(email, password)))}>
-            <input className="input" type="password" autoComplete="current-password" placeholder="Password" value={password} onChange={(e) => setPw(e.target.value)} />
-            <button className="btn btn-primary w-full justify-center" disabled={busy || !email || !password}>
-              {busy ? "Signing in…" : "Sign in"}
-            </button>
-            <p className="text-xs text-muted text-center">You stay signed in on this device until you sign out.</p>
-            <button type="button" className="w-full text-xs text-muted hover:text-text" onClick={() => (setMode("code"), setMsg(null))}>
-              No password yet? Use a sign-in code instead
-            </button>
+      <div className="max-w-sm w-full space-y-4 text-center">
+        <h1 className="text-3xl font-bold">Daily</h1>
+        <p className="text-muted">Open Daily from your private link. You can make one on a device where Daily is already open: Settings, then Make private link.</p>
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted">Lost your link?</summary>
+          <form className="space-y-3 mt-3" onSubmit={recover}>
+            <input className="input" type="email" autoComplete="email" aria-label="Email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input className="input" type="password" autoComplete="current-password" aria-label="Password" placeholder="Password" value={password} onChange={(e) => setPw(e.target.value)} />
+            <button className="btn w-full justify-center" disabled={busy || !email || !password}>{busy ? "Opening…" : "Open Daily"}</button>
+            {msg && <p>{msg}</p>}
           </form>
-        )}
-
-        {mode === "code" && (
-          <div className="space-y-3">
-            <button className="btn btn-primary w-full justify-center" disabled={busy || !email} onClick={() => run(async () => (await sendEmailCode(email), setMode("codeSent")))}>
-              {busy ? "Sending…" : "Email me a code"}
-            </button>
-            <button type="button" className="w-full text-xs text-muted hover:text-text disabled:opacity-40" disabled={!email} onClick={() => (setMode("codeSent"), setMsg(null))}>
-              I already have a code
-            </button>
-            <button type="button" className="w-full text-xs text-muted hover:text-text" onClick={() => (setMode("password"), setMsg(null))}>
-              Back to password
-            </button>
-          </div>
-        )}
-
-        {mode === "codeSent" && (
-          <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), run(() => verifyEmailCode(email, code)))}>
-            <input
-              className="input text-center text-2xl tracking-[0.4em] tabular-nums"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={8}
-              placeholder="code"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-              autoFocus
-            />
-            <button className="btn btn-primary w-full justify-center" disabled={busy || code.length < 6}>
-              {busy ? "Checking…" : "Sign in"}
-            </button>
-            <button type="button" className="w-full text-xs text-muted hover:text-text" onClick={() => (setMode("password"), setCode(""), setMsg(null))}>
-              Back to password
-            </button>
-          </form>
-        )}
-        {msg && <p className="text-sm text-center">{msg}</p>}
+        </details>
       </div>
     </div>
   );

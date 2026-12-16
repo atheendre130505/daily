@@ -58,27 +58,6 @@ export async function signInWithPassword(email: string, password: string): Promi
   if (error) throw new Error(error.message === "Invalid login credentials" ? "Wrong email or password." : error.message);
 }
 
-/** Set or change the password for the signed-in account. */
-export async function setPassword(password: string): Promise<void> {
-  const { error } = await supabaseBrowser().auth.updateUser({ password });
-  if (error) throw error;
-}
-
-/** Backup sign-in, step 1: email a one-time code (only arrives if the email template includes {{ .Token }}). */
-export async function sendEmailCode(email: string): Promise<void> {
-  const { error } = await supabaseBrowser().auth.signInWithOtp({
-    email: email.trim(),
-    options: { emailRedirectTo: `${window.location.origin}${BASE}/habits/`, shouldCreateUser: false },
-  });
-  if (error) throw error;
-}
-
-/** Backup sign-in, step 2: the code typed in the app. */
-export async function verifyEmailCode(email: string, code: string): Promise<void> {
-  const { error } = await supabaseBrowser().auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" });
-  if (error) throw error;
-}
-
 // ---------- Private link: opens Daily without signing in ----------
 
 /** The key in a private link (…/open/#k=KEY). It's after the #, so browsers never send it to the web host. */
